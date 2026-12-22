@@ -1,6 +1,6 @@
 # API
 
-The BulkGo API is a Java 17 Spring Boot service. Cloud Run builds it from this repository. Nothing here uses containers you build yourself.
+The BulkGo API is a Java 17 Spring Boot service. Cloud Run builds it from the GitHub repository `zilicstech/bulkgo-api`. The deploy is started from the Google Cloud console, not from this machine.
 
 ## Local
 
@@ -17,20 +17,14 @@ The process listens on port 8080. Flyway applies `db/migration` on startup. Crea
 ## Cloud Run
 
 1. Create a Cloud SQL for PostgreSQL instance and an empty database.
-2. Copy `.env.production` and replace every `REPLACE_` value. That file stays on your machine.
-3. Set the Cloud Run service environment from `.env.production`.
-4. Attach the Cloud SQL instance to the service and grant the runtime service account `Cloud SQL Client`.
-5. Deploy from this directory:
+2. Open `.env.production` on this machine and replace every `REPLACE_` value. Do not commit that file.
+3. In the Google Cloud console, open Cloud Run and connect the GitHub repository `zilicstech/bulkgo-api`.
+4. Set the branch to `main`, the build context to `/`, and the build type to Google Cloud buildpacks.
+5. Set the service environment from `.env.production`.
+6. Attach the Cloud SQL instance and grant the runtime service account `Cloud SQL Client`.
+7. Allow unauthenticated invocations. The API checks its own sign-in token.
 
-```
-gcloud run deploy bulkgo-api \
-  --source . \
-  --project bulkbot-517615 \
-  --region asia-south1 \
-  --allow-unauthenticated
-```
-
-Cloud Run sets `PORT`. The service must use `SPRING_PROFILES_ACTIVE=prod`. Startup fails if a production secret is missing, still a local value, or still points at localhost.
+Cloud Run sets `PORT`. The service must use `SPRING_PROFILES_ACTIVE=prod`. Startup fails if a production secret is missing, still a local value, or still points at localhost. `project.toml` keeps the build on Java 17.
 
 The frontend calls this API from the server. After the service has an HTTPS URL, set the Firebase `BFF_URL` to that URL.
 
