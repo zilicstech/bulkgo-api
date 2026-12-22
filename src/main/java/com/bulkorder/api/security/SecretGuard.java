@@ -21,6 +21,7 @@ public class SecretGuard {
             @Value("${card.vault-key:}") String vaultKey,
             @Value("${bulkorder.cors.origins:}") String corsOrigins,
             @Value("${spring.datasource.url:}") String datasourceUrl,
+            @Value("${spring.datasource.password:}") String datasourcePassword,
             @Value("${bulkorder.google.client-id:}") String googleClientId,
             @Value("${bulkorder.google.redirect-uri:}") String googleRedirect,
             @Value("${bulkorder.google.ui-origin:}") String googleUiOrigin,
@@ -47,6 +48,10 @@ public class SecretGuard {
             throw new IllegalStateException("INTERNAL_BOOTSTRAP_SECRET must be at least 24 characters in production.");
         }
         rejectLocal(datasourceUrl, "SPRING_DATASOURCE_URL");
+        require(datasourcePassword, "SPRING_DATASOURCE_PASSWORD");
+        if (!datasourceUrl.toLowerCase().contains("sslmode=require")) {
+            throw new IllegalStateException("SPRING_DATASOURCE_URL must include sslmode=require in production.");
+        }
         rejectLocal(corsOrigins, "BULKORDER_CORS_ORIGINS");
         if (!googleClientId.isBlank()) {
             rejectLocal(googleRedirect, "BULKORDER_GOOGLE_REDIRECT_URI");

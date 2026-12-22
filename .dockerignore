@@ -1,0 +1,12 @@
+.git
+.gitignore
+.idea
+target
+var
+.env
+.env.*
+!.env.example
+*.iml
+.DS_Store
+README.md
+deploy
