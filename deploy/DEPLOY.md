@@ -27,7 +27,7 @@ The process listens on port 8080. Flyway applies `db/migration` on startup. Crea
 
 Cloud Run sets `PORT`. The service must use `SPRING_PROFILES_ACTIVE=prod`. Startup fails if a production secret is missing, still a local value, still points at localhost, or if the database URL does not require SSL.
 
-On the first start against an empty database, Flyway creates the public tables. Creating a tenant then creates that tenant's schema.
+On the first start against an empty database, Flyway creates the public tables. Creating a tenant then creates that tenant's schema. Set that tenant's runner URL on the admin Server tab before any order is run. A tenant with no runner URL is not sent for execution.
 
 The frontend calls this API from the server. After the service has an HTTPS URL, set the Firebase `BFF_URL` to that URL.
 

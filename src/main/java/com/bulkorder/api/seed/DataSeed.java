@@ -17,7 +17,7 @@ public class DataSeed implements ApplicationRunner {
     public DataSeed(
             PlatformStore store,
             PasswordEncoder passwords,
-            @Value("${portal.admin.email:${portal.admin.username}}") String adminEmail,
+            @Value("${portal.admin.email}") String adminEmail,
             @Value("${portal.admin.password}") String adminPassword) {
         this.store = store;
         this.passwords = passwords;

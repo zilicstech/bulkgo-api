@@ -16,7 +16,6 @@ import com.bulkorder.api.domain.VirtualCardEntity;
 import com.bulkorder.api.domain.VirtualCardRepository;
 import com.bulkorder.api.tenancy.TenantScope;
 import com.bulkorder.api.vault.SecretVault;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -60,7 +59,6 @@ public class FlipkartOrderService {
     private final OrderBatchRepository batches;
     private final OrderJobRepository jobs;
     private final VirtualCardRepository cards;
-    private final UUID runnerId;
 
     public FlipkartOrderService(
             TenantScope scope,
@@ -72,8 +70,7 @@ public class FlipkartOrderService {
             FlipkartOrderHistoryRepository history,
             OrderBatchRepository batches,
             OrderJobRepository jobs,
-            VirtualCardRepository cards,
-            @Value("${worker.server-id}") UUID runnerId) {
+            VirtualCardRepository cards) {
         this.scope = scope;
         this.store = store;
         this.vault = vault;
@@ -84,7 +81,6 @@ public class FlipkartOrderService {
         this.batches = batches;
         this.jobs = jobs;
         this.cards = cards;
-        this.runnerId = runnerId;
     }
 
     public record CardLine(String pan, String expiryMonth, String expiryYear, String cvv, String pin, String amount) {
@@ -252,7 +248,7 @@ public class FlipkartOrderService {
         scope.run(tenantId, () -> {
             for (UUID jobId : jobIds) {
                 jobs.findById(jobId).ifPresent(job -> {
-                    if ("ASSIGNED".equals(job.getStatus())) {
+                    if ("RUNNING".equals(job.getStatus()) || "ASSIGNED".equals(job.getStatus())) {
                         job.setStatus("HELD");
                         job.setAssignedServerId(null);
                         job.setAssignedAt(null);
@@ -262,7 +258,7 @@ public class FlipkartOrderService {
                     }
                 });
                 runs.findByJobId(jobId).ifPresent(run -> {
-                    if ("QUEUED".equals(run.getStatus())) {
+                    if ("QUEUED".equals(run.getStatus()) || "RUNNING".equals(run.getStatus())) {
                         run.setStatus("WAITING");
                         run.setUpdatedAt(Instant.now());
                         runs.save(run);
@@ -558,7 +554,7 @@ public class FlipkartOrderService {
             if (row.getAccountId() == null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "This order has no Flipkart account to sign in with.");
             }
-            if (jobs.existsByAccountIdAndStatusIn(row.getAccountId(), List.of("ASSIGNED", "RUNNING"))) {
+            if (jobs.existsByAccountIdAndStatusIn(row.getAccountId(), List.of("RUNNING"))) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "That account already has an order running.");
             }
             Instant now = Instant.now();
@@ -567,9 +563,9 @@ public class FlipkartOrderService {
             store.insertJob(jobId, batchId, tenantId, row.getAccountId(), null, null,
                     "cancel:" + historyId + ":" + now.toEpochMilli(), false, "HELD");
             OrderJobEntity job = jobs.findById(jobId).orElseThrow();
-            job.setStatus("ASSIGNED");
+            job.setStatus("RUNNING");
             job.setExternalOrderId(row.getFlipkartOrderId());
-            job.setAssignedServerId(runnerId);
+            job.setAssignedServerId(null);
             job.setAssignedAt(now);
             job.setScheduledAt(now);
             job.setLeaseExpiresAt(now.plus(20, ChronoUnit.MINUTES));
@@ -761,21 +757,21 @@ public class FlipkartOrderService {
             return false;
         }
         Instant now = Instant.now();
-        job.setStatus("ASSIGNED");
+        job.setStatus("RUNNING");
         job.setFailureCode(null);
         run.setFailureCode(null);
         run.setOtp(null);
         run.setStartedAt(now);
         run.setFinishedAt(null);
         run.setDurationSeconds(null);
-        job.setAssignedServerId(runnerId);
+        job.setAssignedServerId(null);
         job.setAssignedAt(now);
         job.setScheduledAt(now);
         job.setLeaseExpiresAt(now.plus(20, ChronoUnit.MINUTES));
         job.setDeadlineAt(now.plus(30, ChronoUnit.MINUTES));
         job.setUpdatedAt(now);
         jobs.save(job);
-        run.setStatus("QUEUED");
+        run.setStatus("RUNNING");
         run.setUpdatedAt(now);
         runs.save(run);
         if (run.getAccountId() != null) {

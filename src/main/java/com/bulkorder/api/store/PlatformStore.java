@@ -49,7 +49,6 @@ import com.bulkorder.api.tenancy.TenantContext;
 import com.bulkorder.api.tenancy.TenantIds;
 import com.bulkorder.api.tenancy.TenantSchemas;
 import com.bulkorder.api.tenancy.TenantScope;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -98,7 +97,6 @@ public class PlatformStore {
     private final GoogleOAuthStateRepository oauthStates;
     private final GoogleInboxRegistryRepository inboxes;
     private final TenantServerConfigRepository serverConfigs;
-    private final String defaultRunnerUrl;
 
     public PlatformStore(
             TenantScope scope,
@@ -125,8 +123,7 @@ public class PlatformStore {
             OutboxEventRepository outbox,
             GoogleOAuthStateRepository oauthStates,
             GoogleInboxRegistryRepository inboxes,
-            TenantServerConfigRepository serverConfigs,
-            @Value("${worker.base-url}") String defaultRunnerUrl) {
+            TenantServerConfigRepository serverConfigs) {
         this.scope = scope;
         this.schemas = schemas;
         this.sql = sql;
@@ -153,7 +150,6 @@ public class PlatformStore {
         this.oauthStates = oauthStates;
         this.inboxes = inboxes;
         this.serverConfigs = serverConfigs;
-        this.defaultRunnerUrl = defaultRunnerUrl;
     }
 
     public void audit(String tenantId, String actor, String action, String detail) {
@@ -224,16 +220,21 @@ public class PlatformStore {
             tenants.saveAndFlush(tenant);
         });
         schemas.migrate(id);
-        saveServerBaseUrl(id, defaultRunnerUrl);
         return id;
     }
 
-    /** The runner this tenant's orders are sent to. */
-    public String runnerBaseUrl(String tenantId) {
+    /** The runner configured for this tenant. Empty when the Server tab has not been saved. */
+    public Optional<String> configuredRunnerUrl(String tenantId) {
         return serverConfigs.findById(tenantId)
                 .map(TenantServerConfigEntity::getBaseUrl)
-                .filter(url -> url != null && !url.isBlank())
-                .orElse(defaultRunnerUrl);
+                .filter(url -> url != null && !url.isBlank());
+    }
+
+    /** The runner this tenant's orders are sent to. A missing URL stops execution. */
+    public String runnerBaseUrl(String tenantId) {
+        return configuredRunnerUrl(tenantId).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT,
+                "Configure the bulk order service URL for this tenant."));
     }
 
     public void saveServerBaseUrl(String tenantId, String baseUrl) {

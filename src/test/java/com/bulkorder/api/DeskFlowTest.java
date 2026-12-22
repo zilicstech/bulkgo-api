@@ -5,7 +5,6 @@ import com.bulkorder.api.domain.OrderJobRepository;
 import com.bulkorder.api.store.PlatformStore;
 import com.bulkorder.api.tenancy.TenantContext;
 import com.bulkorder.api.wire.HmacTokens;
-import com.bulkorder.api.wire.Wire;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,7 +21,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.containsString;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -71,7 +69,7 @@ class DeskFlowTest {
     }
 
     @Test
-    void oneAccountCannotBeClaimedByTwoServers() throws Exception {
+    void aBatchCanBeCreatedForOneAccount() throws Exception {
         String token = token("flow@example.com", "flow1234");
         String account = mvc.perform(post("/api/accounts")
                         .header("Authorization", "Bearer " + token)
@@ -93,12 +91,9 @@ class DeskFlowTest {
                                 "quantity", 1,
                                 "placeOrder", false,
                                 "validation", false,
-                                "accountIds", List.of(accountId, accountId)))))
-                .andExpect(status().isOk());
-
-        int claimed = jobs(register(UUID.randomUUID(), "http://127.0.0.1:9"))
-                + jobs(register(UUID.randomUUID(), "http://127.0.0.1:9"));
-        assertEquals(1, claimed);
+                                "accountIds", List.of(accountId)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.batchId").isNotEmpty());
     }
 
     @Test
@@ -144,12 +139,10 @@ class DeskFlowTest {
                 .andReturn().getResponse().getContentAsString();
         UUID accountId = UUID.fromString(json.readTree(account).get("id").asText());
         store.insertOtp(tenantId, accountId, "otp@example.com", "482193");
-        UUID serverId = UUID.randomUUID();
-        register(serverId, "http://127.0.0.1:9");
         long requestedAt = Instant.now().minusSeconds(5).toEpochMilli();
         String query = "accountId=" + accountId + "&requestedAt=" + requestedAt;
         mvc.perform(get("/internal/otp?" + query)
-                        .header("X-Server-Id", serverId.toString())
+                        .header("X-Tenant-Id", tenantId)
                         .header("X-Signature", HmacTokens.sign("local-dev-secret", query.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("482193"));
@@ -222,21 +215,4 @@ class DeskFlowTest {
         return json.readTree(body).get("token").asText();
     }
 
-    private String register(UUID serverId, String baseUrl) throws Exception {
-        byte[] body = json.writeValueAsBytes(new Wire.RegisterRequest(
-                serverId, tenantId,
-                5, "test", true, baseUrl, "local-dev-secret"));
-        return mvc.perform(post("/internal/servers/register")
-                        .header("X-Server-Id", serverId.toString())
-                        .header("X-Signature", HmacTokens.sign("local-dev-secret", body))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.chromeProfiles").value(5))
-                .andReturn().getResponse().getContentAsString();
-    }
-
-    private int jobs(String body) throws Exception {
-        return json.readTree(body).get("nextJobs").size();
-    }
 }

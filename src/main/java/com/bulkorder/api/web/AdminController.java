@@ -125,7 +125,7 @@ public class AdminController {
         body.put("marketplaces", store.tenantMarketplaces(id));
         body.put("users", store.tenantUsers(id));
         body.put("servers", store.serversFor(id));
-        body.put("server", Map.of("base_url", store.runnerBaseUrl(id)));
+        body.put("server", Map.of("base_url", store.configuredRunnerUrl(id).orElse("")));
         body.put("mailbox", store.mailboxes(id).stream().findFirst().orElse(null));
         return body;
     }

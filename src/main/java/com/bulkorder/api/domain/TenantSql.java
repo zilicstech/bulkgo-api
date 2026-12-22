@@ -54,7 +54,7 @@ public class TenantSql {
         @SuppressWarnings("unchecked")
         List<Object> found = em.createNativeQuery("""
                 SELECT DISTINCT batch_id FROM order_job
-                 WHERE status IN ('ASSIGNED', 'RUNNING') AND lease_expires_at < now()
+                 WHERE status = 'ASSIGNED' AND lease_expires_at < now()
                 """).getResultList();
         if (found.isEmpty()) {
             return List.of();
@@ -68,7 +68,7 @@ public class TenantSql {
                        failure_code = CASE WHEN attempt >= :attempts THEN 'lease expired' ELSE failure_code END,
                        finished_at = CASE WHEN attempt >= :attempts THEN now() ELSE NULL END,
                        updated_at = now()
-                 WHERE status IN ('ASSIGNED', 'RUNNING')
+                 WHERE status = 'ASSIGNED'
                    AND lease_expires_at < now()
                 """).setParameter("attempts", attempts).executeUpdate();
         return found.stream().map(TenantSql::uuid).toList();
@@ -83,7 +83,7 @@ public class TenantSql {
                 """).executeUpdate();
     }
 
-    public int complete(UUID jobId, UUID serverId, String status, String externalOrderId, String cardLast4,
+    public int complete(UUID jobId, String status, String externalOrderId, String cardLast4,
                         String failureCode, Instant finishedAt) {
         return em.createNativeQuery("""
                 UPDATE order_job
@@ -95,7 +95,6 @@ public class TenantSql {
                        finished_at = CASE WHEN :setFinished THEN :finishedAt ELSE now() END,
                        updated_at = now()
                  WHERE id = :id
-                   AND assigned_server_id = :server
                    AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED', 'ABANDONED')
                 """)
                 .setParameter("status", status)
@@ -108,7 +107,6 @@ public class TenantSql {
                 .setParameter("setFinished", finishedAt != null)
                 .setParameter("finishedAt", Timestamp.from(finishedAt == null ? Instant.now() : finishedAt))
                 .setParameter("id", jobId)
-                .setParameter("server", serverId)
                 .executeUpdate();
     }
 
@@ -127,18 +125,16 @@ public class TenantSql {
     }
 
     /** Keeps a job the runner is holding from being reaped while it waits for a free Chrome window. */
-    public void touchHeld(UUID jobId, UUID serverId) {
+    public void touchHeld(UUID jobId) {
         em.createNativeQuery("""
                 UPDATE order_job
                    SET lease_expires_at = now() + interval '10 minutes',
                        deadline_at = GREATEST(COALESCE(deadline_at, now()), now() + interval '30 minutes'),
                        updated_at = now()
                  WHERE id = :id
-                   AND assigned_server_id = :server
                    AND status IN ('ASSIGNED', 'RUNNING')
                 """)
                 .setParameter("id", jobId)
-                .setParameter("server", serverId)
                 .executeUpdate();
     }
 
@@ -149,10 +145,6 @@ public class TenantSql {
                        status = CASE WHEN status = 'ASSIGNED' THEN 'RUNNING' ELSE status END,
                        updated_at = now()
                  WHERE id = :id AND status IN ('ASSIGNED', 'RUNNING')
-                """).setParameter("id", jobId).executeUpdate();
-        em.createNativeQuery("""
-                UPDATE public.execution_server SET last_seen_at = now()
-                 WHERE id = (SELECT assigned_server_id FROM order_job WHERE id = :id)
                 """).setParameter("id", jobId).executeUpdate();
     }
 

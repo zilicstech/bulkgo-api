@@ -439,8 +439,8 @@ public class TenantModuleController {
     @PostMapping("/api/flipkart/track/{id}/cancel")
     public Map<String, Object> cancelFlipkartOrder(@PathVariable UUID id) {
         String tenantId = tenant();
+        store.runnerBaseUrl(tenantId);
         UUID jobId = flipkartOrders.requestCancel(tenantId, id);
-        dispatch.useTenant(tenantId);
         try {
             runner.runOne(tenantId, id, id, dispatch.specs(tenantId, List.of(jobId)).get(0));
         } catch (RuntimeException ex) {
@@ -484,8 +484,8 @@ public class TenantModuleController {
     @PostMapping("/api/flipkart/orders/{id}/run")
     public Map<String, Object> runFlipkartOrder(@PathVariable UUID id) {
         String tenantId = tenant();
+        store.runnerBaseUrl(tenantId);
         List<UUID> jobIds = flipkartOrders.runAll(tenantId, id);
-        dispatch.useTenant(tenantId);
         try {
             runner.runAll(tenantId, id, dispatch.specs(tenantId, jobIds));
         } catch (RuntimeException ex) {
@@ -499,8 +499,8 @@ public class TenantModuleController {
     @PostMapping("/api/flipkart/orders/{id}/runs/{runId}/run")
     public Map<String, Object> runFlipkartOrderRow(@PathVariable UUID id, @PathVariable UUID runId) {
         String tenantId = tenant();
+        store.runnerBaseUrl(tenantId);
         UUID jobId = flipkartOrders.runOne(tenantId, id, runId);
-        dispatch.useTenant(tenantId);
         try {
             runner.runOne(tenantId, id, runId, dispatch.specs(tenantId, List.of(jobId)).get(0));
         } catch (RuntimeException ex) {

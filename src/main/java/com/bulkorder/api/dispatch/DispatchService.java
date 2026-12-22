@@ -56,8 +56,6 @@ public class DispatchService {
     private final VirtualCardProvider cards;
     private final FlipkartOrderService flipkartOrders;
     private final String bootstrapSecret;
-    private final String workerBaseUrl;
-    private final UUID runnerId;
     private final TransactionTemplate claimTx;
     private final RestClient http = RestClient.create();
     private final ObjectMapper json = new ObjectMapper();
@@ -76,9 +74,7 @@ public class DispatchService {
             VirtualCardProvider cards,
             FlipkartOrderService flipkartOrders,
             PlatformTransactionManager transactions,
-            @Value("${internal.bootstrap-secret}") String bootstrapSecret,
-            @Value("${worker.base-url}") String workerBaseUrl,
-            @Value("${worker.server-id}") UUID runnerId) {
+            @Value("${internal.bootstrap-secret}") String bootstrapSecret) {
         this.servers = servers;
         this.jobs = jobs;
         this.tenants = tenants;
@@ -92,10 +88,15 @@ public class DispatchService {
         this.cards = cards;
         this.flipkartOrders = flipkartOrders;
         this.bootstrapSecret = bootstrapSecret;
-        this.workerBaseUrl = workerBaseUrl;
-        this.runnerId = runnerId;
         this.claimTx = new TransactionTemplate(transactions);
         this.claimTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public boolean authorizedTenant(String tenantId, byte[] payload, String signature) {
+        return tenantId != null
+                && tenantId.matches("[A-Z][A-Z0-9]{5}")
+                && store.tenantExists(tenantId)
+                && HmacTokens.matches(bootstrapSecret, payload, signature);
     }
 
     public boolean authorized(UUID serverId, byte[] payload, String signature, boolean registering) {
@@ -112,32 +113,6 @@ public class DispatchService {
 
     public String tenantOf(UUID serverId) {
         return servers.findById(serverId).orElseThrow().getTenantId();
-    }
-
-    /** Points the local runner at the tenant whose order it is about to open. */
-    public void useTenant(String tenantId) {
-        ExecutionServerEntity server = servers.findById(runnerId).orElse(null);
-        if (server == null) {
-            server = new ExecutionServerEntity();
-            server.setId(runnerId);
-            server.setTenantId(tenantId);
-            server.setBaseUrl(workerBaseUrl);
-            server.setTotalSlots(1);
-            server.setChromeProfiles(1);
-            server.setHmacSecret(bootstrapSecret);
-            server.setVersion("local");
-            server.setChromeHealthy(true);
-            server.setStatus("ONLINE");
-            server.setLastSeenAt(Instant.now());
-            servers.save(server);
-            return;
-        }
-        if (tenantId.equals(server.getTenantId())) {
-            return;
-        }
-        server.setTenantId(tenantId);
-        server.setLastSeenAt(Instant.now());
-        servers.save(server);
     }
 
     public Wire.WorkResponse register(Wire.RegisterRequest request) {
@@ -174,9 +149,8 @@ public class DispatchService {
         });
     }
 
-    public void heartbeat(UUID serverId, UUID jobId) {
-        String tenantId = tenantOf(serverId);
-        scope.run(tenantId, () -> sql.touchHeld(jobId, serverId));
+    public void heartbeat(String tenantId, UUID jobId) {
+        scope.run(tenantId, () -> sql.touchHeld(jobId));
     }
 
     public void events(String tenantId, UUID jobId, List<Wire.StepEvent> events) {
@@ -191,25 +165,23 @@ public class DispatchService {
         });
     }
 
-    public Wire.JobResultResponse result(UUID serverId, UUID jobId, Wire.JobResult result) {
-        String tenantId = tenantOf(serverId);
+    public Wire.JobResultResponse result(String tenantId, UUID jobId, Wire.JobResult result) {
         return scope.call(tenantId, () -> {
-            int updated = sql.complete(jobId, serverId, result.terminalStatus(), result.externalOrderId(),
+            int updated = sql.complete(jobId, result.terminalStatus(), result.externalOrderId(),
                     blank(result.cardLast4()), result.failureCode(), result.finishedAt());
             UUID batchId = jobs.findById(jobId).map(OrderJobEntity::getBatchId).orElse(null);
             if (updated > 0) {
                 flipkartOrders.noteResult(tenantId, jobId, result.terminalStatus(), result.failureCode(), result.externalOrderId(), result.chargedAmount());
                 closeIfDone(tenantId, batchId);
             }
-            ExecutionServerEntity server = servers.findById(serverId).orElseThrow();
-            int cap = effective(server);
-            int free = Math.max(0, cap - inflight(serverId));
-            List<Wire.JobSpec> next = updated > 0 && free > 0 ? claimAndLoad(serverId, free) : List.of();
-            return new Wire.JobResultResponse(next, cap, cancelled(serverId));
+            return new Wire.JobResultResponse(List.of(), 0, List.of());
         });
     }
 
     public void pushTenant(String tenantId) {
+        if (store.configuredRunnerUrl(tenantId).isEmpty()) {
+            return;
+        }
         for (ExecutionServerEntity server : servers.onlineSince(tenantId, Instant.now().minus(2, ChronoUnit.MINUTES))) {
             pushServer(tenantId, server);
         }
@@ -226,20 +198,17 @@ public class DispatchService {
             });
             modules.releaseStuckBills(tenant.getId(), Instant.now().minus(15, ChronoUnit.MINUTES));
         }
-        store.tenantsWithQueuedJobs().forEach(this::pushTenant);
     }
 
-    public Wire.PaymentMaterial payment(UUID serverId, UUID jobId) {
-        String tenantId = tenantOf(serverId);
+    public Wire.PaymentMaterial payment(String tenantId, UUID jobId) {
         UUID cardId = scope.call(tenantId, () -> jobs.findById(jobId)
-                .filter(job -> serverId.equals(job.getAssignedServerId()))
                 .map(OrderJobEntity::getCardId)
                 .orElse(null));
         if (cardId == null) {
             throw new IllegalStateException("This job has no card.");
         }
         Wire.PaymentMaterial material = cards.material(tenantId, cardId);
-        store.audit(tenantId, serverId.toString(), "PAYMENT_ISSUED", cards.name() + " job " + jobId + " card " + material.last4());
+        store.audit(tenantId, tenantId, "PAYMENT_ISSUED", cards.name() + " job " + jobId + " card " + material.last4());
         return new Wire.PaymentMaterial(
                 material.pan(),
                 material.expiry(),
@@ -255,19 +224,17 @@ public class DispatchService {
     }
 
     /** The login, password, and current authenticator code for one job's account. */
-    public Wire.SignInMaterial signIn(UUID serverId, UUID jobId) {
-        String tenantId = tenantOf(serverId);
+    public Wire.SignInMaterial signIn(String tenantId, UUID jobId) {
         UUID accountId = scope.call(tenantId, () -> jobs.findById(jobId)
-                .filter(job -> serverId.equals(job.getAssignedServerId()))
                 .map(OrderJobEntity::getAccountId)
                 .orElse(null));
         if (accountId == null) {
-            throw new IllegalStateException("This job is not running on this server.");
+            throw new IllegalStateException("This job has no account.");
         }
-        return signInFor(tenantId, serverId, accountId);
+        return signInFor(tenantId, accountId);
     }
 
-    public Wire.SignInMaterial signInFor(String tenantId, UUID serverId, UUID accountId) {
+    public Wire.SignInMaterial signInFor(String tenantId, UUID accountId) {
         TenantModuleStore.AccountSecrets secrets = modules.accountSecrets(tenantId, accountId)
                 .orElseThrow(() -> new IllegalStateException("Unknown account."));
         String password = secrets.secretCipher() == null || secrets.secretCipher().isBlank()
@@ -276,7 +243,7 @@ public class DispatchService {
         String code = secrets.totpCipher() == null || secrets.totpCipher().isBlank()
                 ? ""
                 : Totp.code(vault.decrypt(secrets.totpCipher()));
-        store.audit(tenantId, serverId.toString(), "SIGNIN_ISSUED", secrets.loginId());
+        store.audit(tenantId, tenantId, "SIGNIN_ISSUED", secrets.loginId());
         return new Wire.SignInMaterial(
                 secrets.loginMethod(),
                 secrets.loginId(),
@@ -286,8 +253,7 @@ public class DispatchService {
     }
 
     /** Funded bills this worker may pay now, newest run first. */
-    public Wire.BillWork claimBills(UUID serverId, int limit) {
-        String tenantId = tenantOf(serverId);
+    public Wire.BillWork claimBills(String tenantId, int limit) {
         String baseUrl = amazonBaseUrl(tenantId);
         List<Wire.BillSpec> specs = new ArrayList<>();
         for (TenantModuleStore.BillClaim claim : modules.claimBills(tenantId, limit)) {
@@ -303,16 +269,15 @@ public class DispatchService {
                     baseUrl));
         }
         if (!specs.isEmpty()) {
-            store.audit(tenantId, serverId.toString(), "BILLS_CLAIMED", specs.size() + " bills");
+            store.audit(tenantId, tenantId, "BILLS_CLAIMED", specs.size() + " bills");
         }
         return new Wire.BillWork(specs);
     }
 
-    public void finishBill(UUID serverId, UUID billId, Wire.BillResult result) {
-        String tenantId = tenantOf(serverId);
+    public void finishBill(String tenantId, UUID billId, Wire.BillResult result) {
         boolean saved = modules.finishBill(tenantId, billId, result.status(), result.reference(), result.detail());
         if (saved) {
-            store.audit(tenantId, serverId.toString(), "BILL_" + result.status(), billId.toString());
+            store.audit(tenantId, tenantId, "BILL_" + result.status(), billId.toString());
         }
     }
 
@@ -324,6 +289,10 @@ public class DispatchService {
     }
 
     private void pushServer(String tenantId, ExecutionServerEntity server) {
+        String runnerUrl = store.configuredRunnerUrl(tenantId).orElse(null);
+        if (runnerUrl == null) {
+            return;
+        }
         List<Wire.JobSpec> claimed = scope.call(tenantId, () -> {
             int free = effective(server) - inflight(server.getId());
             return free <= 0 ? List.of() : claimAndLoad(server.getId(), free);
@@ -333,7 +302,7 @@ public class DispatchService {
         }
         try {
             byte[] body = json.writeValueAsBytes(new Wire.ExecuteBatchRequest(claimed));
-            http.post().uri(store.runnerBaseUrl(tenantId) + "/execute/batch")
+            http.post().uri(runnerUrl + "/execute/batch")
                     .header("X-Server-Id", server.getId().toString())
                     .header("X-Signature", HmacTokens.sign(server.getHmacSecret(), body))
                     .contentType(MediaType.APPLICATION_JSON)

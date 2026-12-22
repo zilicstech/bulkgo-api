@@ -11,7 +11,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.UUID;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -39,10 +38,7 @@ public class HmacFilter extends OncePerRequestFilter {
         byte[] signed = "GET".equals(request.getMethod())
                 ? (request.getQueryString() == null ? new byte[0] : request.getQueryString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
                 : body;
-        String server = request.getHeader("X-Server-Id");
-        UUID serverId = server == null || server.isBlank() ? null : UUID.fromString(server);
-        boolean register = request.getRequestURI().endsWith("/servers/register");
-        if (!dispatch.authorized(serverId, signed, request.getHeader("X-Signature"), register)) {
+        if (!dispatch.authorizedTenant(request.getHeader("X-Tenant-Id"), signed, request.getHeader("X-Signature"))) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
