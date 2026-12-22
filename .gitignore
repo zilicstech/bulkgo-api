@@ -1,0 +1,26 @@
+target/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.DS_Store
+var/
+
+# Local and production secrets. Keep the example file.
+.env
+.env.*
+!.env.example
+*.env
+application-local.properties
+
+# Keys and cloud credentials
+*.pem
+*.p12
+*.jks
+*.key
+*.keystore
+credentials.json
+*-credentials.json
+service-account*.json
+google-services.json

@@ -1,0 +1,13 @@
+[Unit]
+Description=Bulk order API
+After=network.target
+
+[Service]
+User=bulkorder
+WorkingDirectory=/opt/bulk-order
+EnvironmentFile=/etc/bulk-order/api.env
+ExecStart=/usr/bin/java -jar /opt/bulk-order/bulk-order-api.jar
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
